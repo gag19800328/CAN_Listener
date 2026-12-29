@@ -90,3 +90,9 @@ No,DateTime,Port,Name,ID,IDE,Type,DLC,Len,Data,HW_Timestamp
 
 伺服器端預設最多保留 3,000,000 筆（可在「最大筆數」調整，超過時捨棄最舊的），瀏覽器端最多顯示最近 1,000,000 筆。
 完整紀錄以自動存檔的 CSV 為準。
+
+## 疑難排解
+
+- **`No module named can_listener`**：請確認 `run.bat` 旁邊有 `can_listener\` 資料夾（內含 `__main__.py`）。
+  若是用 ZIP 下載，請解壓縮整個資料夾，不要只複製 `run.bat`。新版 `run.bat` 找不到時會直接顯示提示。
+- 套件安裝中斷：刪除 `.venv` 資料夾後重新執行 `run.bat`。

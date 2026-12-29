@@ -1,7 +1,11 @@
 #!/usr/bin/env sh
-# CAN Listener - Linux / macOS 啟動腳本 (第一次執行會自動安裝相依套件)
-cd "$(dirname "$0")"
-if [ ! -d .venv ]; then
-  python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# CAN Listener launcher for Linux / macOS (first run creates .venv and installs requirements)
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT" || exit 1
+if [ ! -f "$ROOT/can_listener/__main__.py" ]; then
+  echo "[ERROR] $ROOT/can_listener/__main__.py not found; copy the whole project folder." >&2
+  exit 1
 fi
-exec .venv/bin/python -m can_listener "$@"
+[ -x .venv/bin/python ] || python3 -m venv .venv || exit 1
+.venv/bin/python -c "import can, serial, aiohttp" 2>/dev/null || .venv/bin/pip install -r requirements.txt || exit 1
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec .venv/bin/python -m can_listener "$@"
