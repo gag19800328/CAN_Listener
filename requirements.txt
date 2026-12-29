@@ -1,0 +1,6 @@
+python-can>=4.5
+pyserial>=3.5
+aiohttp>=3.9
+# 選用：CANable 使用 candleLight 韌體 (gs_usb) 時需要
+# gs_usb>=0.3
+# pyusb>=1.2

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAN Listener</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>CAN / CAN-FD Listener</h1>
+  <div class="hdr-status">
+    <span id="conn" class="pill off">未連線</span>
+    <span id="runState" class="pill idle">停止</span>
+    <span id="totals"></span>
+  </div>
+  <div class="hdr-actions">
+    <button id="btnStart" class="primary">▶ 開始</button>
+    <button id="btnStop" disabled>■ 停止</button>
+    <button id="btnClear">清除</button>
+    <button id="btnExport">匯出 CSV</button>
+  </div>
+</header>
+
+<section id="config" class="panel">
+  <div class="panel-head">
+    <h2>CAN Ports</h2>
+    <button id="btnAddPort">＋ 新增 Port</button>
+    <button id="btnScan">掃描裝置</button>
+    <span id="scanResult" class="muted"></span>
+    <button id="btnToggleConfig" class="link">收合 ▲</button>
+  </div>
+  <div class="panel-body">
+    <table class="cfg">
+      <thead>
+        <tr>
+          <th>Port#</th><th>名稱</th><th>介面</th><th>Channel</th><th>Bitrate</th>
+          <th>CAN-FD</th><th>Data Bitrate</th><th>Listen-only</th><th>狀態</th><th></th>
+        </tr>
+      </thead>
+      <tbody id="cfgRows"></tbody>
+    </table>
+    <datalist id="chanList"></datalist>
+    <div class="opts">
+      <label>時間戳來源
+        <select id="optTsSource">
+          <option value="aligned">硬體時間（對齊到電腦時鐘）</option>
+          <option value="host">電腦接收時間</option>
+        </select>
+      </label>
+      <label>排序緩衝 (ms) <input id="optReorder" type="number" min="0" max="5000" step="50" value="300"></label>
+      <label>最大筆數 <input id="optMax" type="number" min="10000" step="100000" value="3000000"></label>
+      <label><input id="optAutosave" type="checkbox" checked> 自動存檔到 logs/</label>
+      <span id="logPath" class="muted"></span>
+    </div>
+  </div>
+</section>
+
+<section class="panel toolbar">
+  <label>時間格式
+    <select id="timeFmt">
+      <option value="datetime">一般時間</option>
+      <option value="unix">UNIX timestamp</option>
+      <option value="rel">相對時間 (s)</option>
+      <option value="delta">與上一筆間隔 (ms)</option>
+    </select>
+  </label>
+  <span class="sep"></span>
+  <span>Port：</span><span id="portFilters"></span>
+  <label>ID <input id="idFilter" placeholder="例：7E0,7E8" size="14"></label>
+  <label><input id="errOnly" type="checkbox"> 只看錯誤框</label>
+  <span class="sep"></span>
+  <label><input id="autoScroll" type="checkbox" checked> 自動捲動</label>
+  <label><input id="pauseView" type="checkbox"> 暫停畫面</label>
+  <span id="viewCount" class="muted"></span>
+</section>
+
+<section id="grid" class="panel grid">
+  <div class="grid-head row">
+    <span class="c-no">No</span>
+    <span class="c-time">Time</span>
+    <span class="c-port">Port</span>
+    <span class="c-id">ID</span>
+    <span class="c-type">Type</span>
+    <span class="c-dlc">DLC</span>
+    <span class="c-data">Data</span>
+  </div>
+  <div id="viewport" class="viewport">
+    <div id="spacer"></div>
+    <div id="rows"></div>
+  </div>
+</section>
+
+<dialog id="exportDlg">
+  <form method="dialog">
+    <h3>匯出 CSV</h3>
+    <p class="muted">所有 Port 的封包依時間排序後合併輸出。</p>
+    <label><input type="radio" name="exTime" value="datetime" checked> 一般時間 (YYYY-MM-DD hh:mm:ss.ffffff)</label>
+    <label><input type="radio" name="exTime" value="unix"> UNIX timestamp (秒，小數 6 位)</label>
+    <label><input type="checkbox" id="exFilter"> 套用目前的 Port / ID 篩選</label>
+    <menu>
+      <button value="cancel">取消</button>
+      <button id="exGo" value="ok" class="primary">下載</button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

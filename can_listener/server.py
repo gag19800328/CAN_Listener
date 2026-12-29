@@ -1,0 +1,201 @@
+"""Local web server: REST API + WebSocket live stream + static web UI."""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import io
+import json
+import logging
+import time
+import weakref
+from datetime import datetime
+from pathlib import Path
+
+from aiohttp import WSMsgType, web
+
+from .capture import (
+    CSV_HEADER,
+    INTERFACES,
+    CaptureSession,
+    ChannelConfig,
+    SessionOptions,
+    csv_row,
+    scan_devices,
+)
+
+log = logging.getLogger(__name__)
+WEB_DIR = Path(__file__).parent / "web"
+LIVE_TAIL = 20_000          # rows sent to a browser when it connects
+
+
+def rec_to_wire(rec) -> list:
+    seq, ts, port, hw, arb, flags, data = rec
+    return [seq, round(ts, 6), port, arb, flags, data.hex()]
+
+
+class App:
+    def __init__(self, log_dir: str = "logs") -> None:
+        self.session = CaptureSession()
+        self.log_dir = log_dir
+        self.sockets: weakref.WeakSet[web.WebSocketResponse] = weakref.WeakSet()
+        self.app = web.Application()
+        r = self.app.router
+        r.add_get("/", self.index)
+        r.add_get("/api/interfaces", self.interfaces)
+        r.add_get("/api/devices", self.devices)
+        r.add_get("/api/status", self.status)
+        r.add_post("/api/start", self.start)
+        r.add_post("/api/stop", self.stop)
+        r.add_post("/api/clear", self.clear)
+        r.add_get("/api/export.csv", self.export_csv)
+        r.add_get("/ws", self.ws)
+        r.add_static("/static", WEB_DIR)
+        self.app.on_startup.append(self._on_startup)
+        self.app.on_shutdown.append(self._on_shutdown)
+
+    # -- background pump ------------------------------------------------------
+    async def _on_startup(self, app: web.Application) -> None:
+        self._pump_task = asyncio.create_task(self._pump())
+
+    async def _on_shutdown(self, app: web.Application) -> None:
+        self._pump_task.cancel()
+        await asyncio.to_thread(self.session.stop)
+        for ws in list(self.sockets):
+            await ws.close()
+
+    async def _pump(self) -> None:
+        last_status = 0.0
+        while True:
+            await asyncio.sleep(0.1)
+            try:
+                if self.session.running:
+                    recs = self.session.release()
+                    if recs:
+                        await self._broadcast({"type": "frames", "rows": [rec_to_wire(r) for r in recs]})
+                now = time.time()
+                if now - last_status >= 1.0:
+                    last_status = now
+                    await self._broadcast({"type": "status", "status": self.session.status()})
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("pump error")
+
+    async def _broadcast(self, payload: dict) -> None:
+        if not self.sockets:
+            return
+        text = json.dumps(payload, separators=(",", ":"))
+        for ws in list(self.sockets):
+            try:
+                await ws.send_str(text)
+            except Exception:  # noqa: BLE001
+                self.sockets.discard(ws)
+
+    # -- handlers -------------------------------------------------------------
+    async def index(self, request: web.Request) -> web.StreamResponse:
+        return web.FileResponse(WEB_DIR / "index.html")
+
+    async def interfaces(self, request: web.Request) -> web.Response:
+        return web.json_response(INTERFACES)
+
+    async def devices(self, request: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(scan_devices))
+
+    async def status(self, request: web.Request) -> web.Response:
+        return web.json_response(self.session.status())
+
+    async def start(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        try:
+            channels = [ChannelConfig.from_dict(c) for c in body.get("channels", [])]
+            o = body.get("options", {})
+            opts = SessionOptions(
+                ts_source=o.get("ts_source", "aligned"),
+                reorder_ms=int(o.get("reorder_ms", 300)),
+                max_records=int(o.get("max_records", 3_000_000)),
+                autosave=bool(o.get("autosave", True)),
+                log_dir=self.log_dir,
+            )
+            await asyncio.to_thread(self.session.start, channels, opts)
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+        await self._broadcast({"type": "reset"})
+        return web.json_response({"ok": True, "status": self.session.status()})
+
+    async def stop(self, request: web.Request) -> web.Response:
+        # frames still in the re-order buffer are flushed and sent out as well
+        recs = await asyncio.to_thread(self.session.stop)
+        if recs:
+            await self._broadcast({"type": "frames", "rows": [rec_to_wire(r) for r in recs]})
+        await self._broadcast({"type": "status", "status": self.session.status()})
+        return web.json_response({"ok": True, "status": self.session.status()})
+
+    async def clear(self, request: web.Request) -> web.Response:
+        self.session.clear()
+        await self._broadcast({"type": "reset"})
+        return web.json_response({"ok": True})
+
+    async def export_csv(self, request: web.Request) -> web.StreamResponse:
+        q = request.query
+        time_mode = q.get("time", "datetime")
+        ports = {int(p) for p in q.get("ports", "").split(",") if p.strip()}
+        id_filter = _parse_ids(q.get("ids", ""))
+        recs = await asyncio.to_thread(self.session.snapshot)
+        recs.sort(key=lambda r: (r[1], r[0]))          # strict time order
+
+        stamp = datetime.fromtimestamp(self.session.started_at or time.time()).strftime("%Y%m%d_%H%M%S")
+        resp = web.StreamResponse(headers={
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="can_log_{stamp}.csv"',
+        })
+        await resp.prepare(request)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        header = list(CSV_HEADER)
+        header[1] = "UNIX_Time" if time_mode == "unix" else "DateTime"
+        buf.write("\ufeff")                              # Excel friendly UTF-8
+        w.writerow(header)
+        n = 0
+        names = self.session.names
+        for rec in recs:
+            if ports and rec[2] not in ports:
+                continue
+            if id_filter and rec[4] not in id_filter:
+                continue
+            n += 1
+            row = csv_row(rec, time_mode, names)
+            row[0] = str(n)
+            w.writerow(row)
+            if buf.tell() > 1 << 20:
+                await resp.write(buf.getvalue().encode("utf-8"))
+                buf.seek(0)
+                buf.truncate()
+        await resp.write(buf.getvalue().encode("utf-8"))
+        await resp.write_eof()
+        return resp
+
+    async def ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=0)
+        await ws.prepare(request)
+        await ws.send_str(json.dumps({"type": "status", "status": self.session.status()}))
+        tail = self.session.tail(LIVE_TAIL)
+        await ws.send_str(json.dumps({"type": "frames", "initial": True,
+                                      "rows": [rec_to_wire(r) for r in tail]}))
+        self.sockets.add(ws)
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            self.sockets.discard(ws)
+        return ws
+
+
+def _parse_ids(text: str) -> set[int]:
+    out: set[int] = set()
+    for part in text.replace(" ", ",").split(","):
+        part = part.strip()
+        if part:
+            out.add(int(part, 16))
+    return out
