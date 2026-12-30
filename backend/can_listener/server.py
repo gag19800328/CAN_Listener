@@ -1,4 +1,22 @@
-"""Local web server: REST API + WebSocket live stream + static web UI."""
+"""Backend server: REST API + WebSocket live stream.
+
+The browser front end (``frontend/``) talks to this server only through:
+
+    GET  /api/info            server name / version / whether a token is needed
+    GET  /api/interfaces      supported interface types
+    GET  /api/devices         scan for attached CANable / PCAN devices
+    GET  /api/status          capture state and per-port statistics
+    POST /api/start           {"channels": [...], "options": {...}}
+    POST /api/stop
+    POST /api/clear
+    GET  /api/export.csv      ?time=unix|datetime&ports=1,2&ids=7E0,7E8
+    WS   /ws                  pushes {"type": "frames"|"status"|"reset", ...}
+
+The front end may be served by this server (default) or from anywhere else;
+CORS is enabled so a page on another origin can use the API.  When a token is
+configured every /api and /ws request must carry it, either as the header
+``Authorization: Bearer <token>`` or as the query parameter ``?token=<token>``.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +30,13 @@ import weakref
 from datetime import datetime
 from pathlib import Path
 
+import hmac
+import platform
+import socket
+
 from aiohttp import WSMsgType, web
+
+from . import __version__
 
 from .capture import (
     CSV_HEADER,
@@ -25,7 +49,7 @@ from .capture import (
 )
 
 log = logging.getLogger(__name__)
-WEB_DIR = Path(__file__).parent / "web"
+DEFAULT_FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 LIVE_TAIL = 20_000          # rows sent to a browser when it connects
 
 
@@ -35,13 +59,17 @@ def rec_to_wire(rec) -> list:
 
 
 class App:
-    def __init__(self, log_dir: str = "logs") -> None:
+    def __init__(self, log_dir: str = "logs", frontend_dir: Path | None = DEFAULT_FRONTEND,
+                 token: str = "", cors_origins: str = "*") -> None:
         self.session = CaptureSession()
         self.log_dir = log_dir
+        self.token = token
+        self.cors_origins = {o.strip() for o in cors_origins.split(",") if o.strip()}
+        self.frontend_dir = Path(frontend_dir) if frontend_dir else None
         self.sockets: weakref.WeakSet[web.WebSocketResponse] = weakref.WeakSet()
-        self.app = web.Application()
+        self.app = web.Application(middlewares=[self._cors_mw, self._auth_mw])
         r = self.app.router
-        r.add_get("/", self.index)
+        r.add_get("/api/info", self.info)
         r.add_get("/api/interfaces", self.interfaces)
         r.add_get("/api/devices", self.devices)
         r.add_get("/api/status", self.status)
@@ -50,9 +78,49 @@ class App:
         r.add_post("/api/clear", self.clear)
         r.add_get("/api/export.csv", self.export_csv)
         r.add_get("/ws", self.ws)
-        r.add_static("/static", WEB_DIR)
+        r.add_route("OPTIONS", "/{tail:.*}", self.preflight)
+        if self.frontend_dir and (self.frontend_dir / "index.html").exists():
+            r.add_get("/", self.index)
+            r.add_static("/", self.frontend_dir)
+        else:
+            r.add_get("/", self.no_frontend)
         self.app.on_startup.append(self._on_startup)
         self.app.on_shutdown.append(self._on_shutdown)
+
+    # -- middlewares ----------------------------------------------------------
+    @web.middleware
+    async def _cors_mw(self, request: web.Request, handler):
+        if request.method == "OPTIONS":
+            resp = await self.preflight(request)
+        else:
+            try:
+                resp = await handler(request)
+            except web.HTTPException as e:
+                resp = e
+        origin = request.headers.get("Origin")
+        if origin and ("*" in self.cors_origins or origin in self.cors_origins):
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            resp.headers["Access-Control-Expose-Headers"] = "Content-Disposition"
+        return resp
+
+    @web.middleware
+    async def _auth_mw(self, request: web.Request, handler):
+        path = request.path
+        protected = path.startswith("/api/") or path == "/ws"
+        if self.token and protected and path != "/api/info" and request.method != "OPTIONS":
+            given = request.query.get("token", "")
+            auth = request.headers.get("Authorization", "")
+            if auth.startswith("Bearer "):
+                given = auth[7:]
+            if not hmac.compare_digest(given.encode(), self.token.encode()):
+                return web.json_response({"ok": False, "error": "需要正確的存取權杖 (token)"}, status=401)
+        return await handler(request)
+
+    async def preflight(self, request: web.Request) -> web.Response:
+        return web.Response(status=204)
 
     # -- background pump ------------------------------------------------------
     async def _on_startup(self, app: web.Application) -> None:
@@ -94,7 +162,19 @@ class App:
 
     # -- handlers -------------------------------------------------------------
     async def index(self, request: web.Request) -> web.StreamResponse:
-        return web.FileResponse(WEB_DIR / "index.html")
+        return web.FileResponse(self.frontend_dir / "index.html")
+
+    async def no_frontend(self, request: web.Request) -> web.Response:
+        return web.Response(text="CAN Listener backend is running. API: /api/info", content_type="text/plain")
+
+    async def info(self, request: web.Request) -> web.Response:
+        return web.json_response({
+            "name": "CAN Listener",
+            "version": __version__,
+            "hostname": socket.gethostname(),
+            "platform": platform.platform(),
+            "auth_required": bool(self.token),
+        })
 
     async def interfaces(self, request: web.Request) -> web.Response:
         return web.json_response(INTERFACES)

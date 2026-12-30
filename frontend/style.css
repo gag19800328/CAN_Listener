@@ -98,3 +98,5 @@ dialog { border: 1px solid var(--border); border-radius: 8px; background: var(--
 dialog h3 { margin-top: 0; }
 dialog label { display: block; margin: 6px 0; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; margin: 14px 0 0; }
+button.link-inline { border: none; background: none; color: var(--accent); padding: 0 4px; }
+dialog input[size] { width: 100%; }

@@ -1,15 +1,17 @@
 @echo off
 setlocal
-REM CAN Listener launcher for Windows.
+REM CAN Listener backend launcher for Windows.
 REM First run creates .venv and installs requirements.
+REM   run.bat                                  local only (http://127.0.0.1:8765)
+REM   run.bat --host 0.0.0.0 --token SECRET    allow other PCs on the LAN
 
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
-if not exist "%ROOT%can_listener\__main__.py" (
-  echo [ERROR] Cannot find "%ROOT%can_listener\__main__.py"
+if not exist "%ROOT%backend\can_listener\__main__.py" (
+  echo [ERROR] Cannot find "%ROOT%backend\can_listener\__main__.py"
   echo         Please make sure the whole project folder was copied,
-  echo         including the "can_listener" sub folder, next to run.bat.
+  echo         including the "backend" and "frontend" folders, next to run.bat.
   exit /b 1
 )
 
@@ -25,9 +27,9 @@ if not exist "%ROOT%.venv\Scripts\python.exe" (
 "%ROOT%.venv\Scripts\python.exe" -c "import can, serial, aiohttp" 2>nul
 if errorlevel 1 (
   echo Installing requirements...
-  "%ROOT%.venv\Scripts\python.exe" -m pip install -r "%ROOT%requirements.txt"
+  "%ROOT%.venv\Scripts\python.exe" -m pip install -r "%ROOT%backend\requirements.txt"
   if errorlevel 1 exit /b 1
 )
 
-set "PYTHONPATH=%ROOT%;%PYTHONPATH%"
+set "PYTHONPATH=%ROOT%backend;%PYTHONPATH%"
 "%ROOT%.venv\Scripts\python.exe" -m can_listener %*

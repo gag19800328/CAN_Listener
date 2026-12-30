@@ -11,33 +11,89 @@ CAN / CAN-FD 多埠監聽工具，網頁介面。用來在透過 CAN 更新 MCU 
 - 會記錄 **Error Frame**，可勾選「只看錯誤框」
 - 內建 **Demo 模擬** 介面，沒有硬體也能試用
 
-## 架構
+## 架構（前後端分離）
 
 ```
-瀏覽器 (HTML/JS)  ⇄  WebSocket / HTTP  ⇄  本機 Python 服務 (aiohttp + python-can)  ⇄  CANable / PCAN
+ ┌──────────── 任何電腦的瀏覽器 ────────────┐        ┌──── 接 CAN 硬體的電腦 ────┐
+ │ frontend/  (HTML / JS / CSS，純靜態網頁)  │  HTTP  │ backend/  (Python)        │   USB   ┌──────────────┐
+ │  Port 設定、即時封包表、篩選、匯出 CSV    │ ◀────▶ │  aiohttp REST + WebSocket │ ◀─────▶ │ PCAN-USB FD  │
+ └───────────────────────────────────────────┘  WS    │  python-can 讀取硬體      │         │ CANable ...  │
+                                                       └───────────────────────────┘         └──────────────┘
 ```
 
-PCAN 必須經由 PEAK 的原生驅動（PCAN-Basic）存取，瀏覽器的 WebUSB / WebSerial 無法使用，
-所以由本機的 Python 小服務負責讀硬體，網頁負責顯示與操作。服務預設只綁定 `127.0.0.1`。
+- **後端 `backend/`**：負責存取硬體（PCAN 透過 PEAK 的 PCAN-Basic 驅動、CANable 透過序列埠 / gs_usb）、
+  多埠擷取、時間對齊與合併、自動存檔與 CSV 匯出，對外只提供 REST API 與 WebSocket。
+- **前端 `frontend/`**：純靜態網頁，所有操作都透過 API 完成。可以由後端直接提供（預設），
+  也可以放在任何網頁伺服器上，或直接開啟 `index.html`，再指定要連的後端位址。
+
+瀏覽器本身無法直接驅動 PCAN（PEAK 驅動是原生程式庫，WebUSB / WebSerial 都碰不到），
+所以由後端負責硬體，網頁就能從本機或區網內任何一台電腦存取 PCAN / CANable。
+
+```
+CAN_Listener/
+├─ backend/
+│  ├─ can_listener/      後端程式 (python -m can_listener)
+│  └─ requirements.txt
+├─ frontend/             前端網頁 (index.html, app.js, style.css)
+├─ run.bat / run.sh      啟動後端（同時提供前端網頁）
+└─ logs/                 自動存檔
+```
 
 ## 安裝與執行
 
-需要 Python 3.10 以上。
+需要 Python 3.10 以上。第一次執行會自動建立 `.venv` 並安裝套件。
 
-Windows：雙擊 `run.bat`（第一次會建立 `.venv` 並安裝套件），瀏覽器會自動開啟 <http://127.0.0.1:8765/>。
+**只在本機使用**（預設只接受本機連線）：
 
-Linux / macOS：
+- Windows：雙擊 `run.bat`，瀏覽器會開啟 <http://127.0.0.1:8765/>
+- Linux / macOS：`./run.sh`
 
-```bash
-./run.sh
+**讓區網其他電腦用瀏覽器存取**（PCAN 接在這台電腦上）：
+
+```bat
+run.bat --host 0.0.0.0 --token 自訂密碼
 ```
 
-或手動：
+啟動畫面會列出區網網址，例如 `http://192.168.1.20:8765/`，其他電腦用瀏覽器開啟即可，
+第一次連線時在「後端」視窗輸入權杖。也可以直接把權杖放在網址上：
+`http://192.168.1.20:8765/?token=自訂密碼`。Windows 防火牆若跳出提示，請允許 Python 存取私人網路。
 
-```bash
-pip install -r requirements.txt
-python -m can_listener            # --port 8765 --log-dir logs --no-browser
-```
+> 開放區網時請務必設定 `--token`，否則同網段任何人都能開始 / 停止擷取與下載紀錄。
+
+**前端與後端分開部署**：把 `frontend/` 放到任何靜態網頁伺服器（或直接開啟 `index.html`），
+用 `?server=http://後端IP:8765&token=...` 或畫面上方的「後端：…」按鈕指定後端；後端已啟用 CORS，
+可用 `--cors http://前端網址` 限制允許的來源。只要 API 的話加 `--api-only`。
+
+後端參數（也可用環境變數 `CAN_LISTENER_HOST`、`CAN_LISTENER_PORT`、`CAN_LISTENER_TOKEN`、`CAN_LISTENER_CORS`）：
+
+| 參數 | 預設 | 說明 |
+|---|---|---|
+| `--host` | `127.0.0.1` | `0.0.0.0` 允許區網連線 |
+| `--port` | `8765` | HTTP 埠號 |
+| `--token` | 無 | 存取權杖 |
+| `--cors` | `*` | 允許的前端來源，逗號分隔 |
+| `--frontend-dir` | `frontend/` | 前端網頁目錄 |
+| `--api-only` | | 不提供前端網頁 |
+| `--log-dir` | `logs` | 自動存檔目錄 |
+| `--no-browser` | | 不自動開瀏覽器 |
+
+## 後端 API
+
+需要權杖時，請帶 `Authorization: Bearer <token>` 標頭，或 `?token=<token>` 參數（WebSocket 與 CSV 下載用參數）。
+
+| 方法 | 路徑 | 說明 |
+|---|---|---|
+| GET | `/api/info` | 後端名稱、版本、主機名稱、是否需要權杖（不需權杖） |
+| GET | `/api/interfaces` | 支援的介面類型 |
+| GET | `/api/devices` | 掃描已連接的 CANable / PCAN |
+| GET | `/api/status` | 擷取狀態與各 Port 統計 |
+| POST | `/api/start` | `{"channels":[{"port":1,"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000,"fd":true,"data_bitrate":2000000,"listen_only":true}],"options":{"ts_source":"aligned","reorder_ms":300}}` |
+| POST | `/api/stop` | 停止擷取 |
+| POST | `/api/clear` | 清除紀錄 |
+| GET | `/api/export.csv` | `?time=unix\|datetime&ports=1,2&ids=7E0,7E8` |
+| WS | `/ws` | 推送 `{"type":"frames","rows":[[seq,ts,port,id,flags,dataHex],...]}`、`{"type":"status",...}`、`{"type":"reset"}` |
+
+`flags`：bit0 擴展 ID、bit1 CAN-FD、bit2 BRS、bit3 ESI、bit4 RTR、bit5 Error Frame。
 
 ## 硬體設定
 
@@ -93,6 +149,8 @@ No,DateTime,Port,Name,ID,IDE,Type,DLC,Len,Data,HW_Timestamp
 
 ## 疑難排解
 
-- **`No module named can_listener`**：請確認 `run.bat` 旁邊有 `can_listener\` 資料夾（內含 `__main__.py`）。
+- **`No module named can_listener`**：請確認 `run.bat` 旁邊有 `backend\` 與 `frontend\` 資料夾。
   若是用 ZIP 下載，請解壓縮整個資料夾，不要只複製 `run.bat`。新版 `run.bat` 找不到時會直接顯示提示。
 - 套件安裝中斷：刪除 `.venv` 資料夾後重新執行 `run.bat`。
+- 其他電腦連不上：確認後端用 `--host 0.0.0.0` 啟動，並檢查 Windows 防火牆是否允許 8765 埠。
+- 網頁顯示「需要正確的存取權杖」：按畫面上方「後端：…」輸入與 `--token` 相同的權杖。

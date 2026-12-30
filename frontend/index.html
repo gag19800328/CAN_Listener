@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CAN Listener</title>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>CAN / CAN-FD Listener</h1>
   <div class="hdr-status">
     <span id="conn" class="pill off">未連線</span>
+    <button id="btnServer" class="link-inline" title="設定後端位址">後端：<span id="serverLabel"></span></button>
     <span id="runState" class="pill idle">停止</span>
     <span id="totals"></span>
   </div>
@@ -105,6 +106,22 @@
   </form>
 </dialog>
 
-<script src="/static/app.js"></script>
+<dialog id="serverDlg">
+  <form method="dialog">
+    <h3>後端連線</h3>
+    <p class="muted">CAN 硬體（PCAN / CANable）接在執行後端的電腦上。<br>
+      留空表示使用提供這個網頁的伺服器。</p>
+    <label>後端位址<br><input id="srvUrl" size="40" placeholder="例：http://192.168.1.20:8765"></label>
+    <label>存取權杖 (token)<br><input id="srvToken" type="password" size="40" placeholder="後端未設定 --token 時留空"></label>
+    <p id="srvInfo" class="muted"></p>
+    <menu>
+      <button value="cancel">取消</button>
+      <button id="srvTest" type="button">測試連線</button>
+      <button value="ok" class="primary">連線</button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
 </body>
 </html>
