@@ -14,7 +14,7 @@ const LS_SERVER = "can_listener.server.v1";
 
 /* ---------------------------------------------------------------- backend connection
  * The page may be served by the backend itself (default: same origin), or be
- * opened from somewhere else and pointed at a backend with ?server=...&token=...
+ * opened from somewhere else and pointed at a backend with ?server=...
  * or the "後端" dialog.  The CAN hardware is attached to the backend machine.
  */
 const backend = (() => {
@@ -22,21 +22,18 @@ const backend = (() => {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(LS_SERVER)) || {}; } catch {}
   let url = q.get("server") ?? saved.url ?? "";
-  let token = q.get("token") ?? saved.token ?? "";
   const sameOriginOk = location.protocol === "http:" || location.protocol === "https:";
   const base = () => (url || (sameOriginOk ? location.origin : "http://127.0.0.1:8765")).replace(/\/+$/, "");
   return {
-    get url() { return url; }, get token() { return token; },
+    get url() { return url; },
     base,
-    set(u, t) { url = u.trim(); token = t.trim(); localStorage.setItem(LS_SERVER, JSON.stringify({ url, token })); },
+    set(u) { url = u.trim(); localStorage.setItem(LS_SERVER, JSON.stringify({ url })); },
     http(path) { return base() + path; },
     ws(path) {
       const u = new URL(base() + path);
       u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-      if (token) u.searchParams.set("token", token);
       return u.toString();
     },
-    headers(extra = {}) { return token ? { ...extra, Authorization: "Bearer " + token } : extra; },
     label() { return url ? new URL(base()).host : (sameOriginOk ? location.host : "127.0.0.1:8765"); },
   };
 })();
@@ -157,8 +154,8 @@ function applyConfig(cfg) {
 
 /* ---------------------------------------------------------------- API */
 async function api(path, body) {
-  const r = await fetch(backend.http(path), body === undefined ? { headers: backend.headers() } : {
-    method: "POST", headers: backend.headers({ "Content-Type": "application/json" }), body: JSON.stringify(body),
+  const r = await fetch(backend.http(path), body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
   const j = await r.json();
   if (!r.ok || j.ok === false) throw new Error(j.error || r.statusText);
@@ -398,37 +395,34 @@ function exportCsv() {
       if (state.filter.ports) p.set("ports", [...state.filter.ports].join(","));
       if (state.filter.ids) p.set("ids", [...state.filter.ids].map((x) => x.toString(16)).join(","));
     }
-    if (backend.token) p.set("token", backend.token);
     location.href = backend.http("/api/export.csv?" + p.toString());
   };
 }
 
 /* ---------------------------------------------------------------- server dialog */
-async function probe(url, token) {
+async function probe(url) {
   const base = (url.trim() || backend.base()).replace(/\/+$/, "");
   const info = await (await fetch(base + "/api/info")).json();
-  const r = await fetch(base + "/api/status", { headers: token ? { Authorization: "Bearer " + token } : {} });
-  if (r.status === 401) throw new Error(`已連到 ${info.hostname}，但權杖不正確`);
+  const r = await fetch(base + "/api/status");
   if (!r.ok) throw new Error(r.statusText);
   return info;
 }
 function serverDialog(message) {
   const dlg = $("serverDlg");
   $("srvUrl").value = backend.url;
-  $("srvToken").value = backend.token;
   $("srvInfo").textContent = message || "";
   dlg.returnValue = "";
   dlg.showModal();
   $("srvTest").onclick = async () => {
     $("srvInfo").textContent = "測試中…";
     try {
-      const i = await probe($("srvUrl").value, $("srvToken").value);
+      const i = await probe($("srvUrl").value);
       $("srvInfo").textContent = `OK：${i.hostname}（${i.platform}）v${i.version}`;
     } catch (e) { $("srvInfo").textContent = "失敗：" + e.message; }
   };
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
-    backend.set($("srvUrl").value, $("srvToken").value);
+    backend.set($("srvUrl").value);
     const old = socket; socket = null; old?.close();
     resetRows();
     await init(true);

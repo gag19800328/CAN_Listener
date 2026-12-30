@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # CAN Listener backend launcher for Linux / macOS (first run creates .venv and installs requirements)
 #   ./run.sh                                 local only
-#   ./run.sh --host 0.0.0.0 --token SECRET   allow other PCs on the LAN
+#   ./run.sh --host 0.0.0.0                  allow other PCs on the LAN
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT" || exit 1
 if [ ! -f "$ROOT/backend/can_listener/__main__.py" ]; then

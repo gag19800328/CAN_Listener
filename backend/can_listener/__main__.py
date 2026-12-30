@@ -37,8 +37,6 @@ def main() -> None:
                     help="監聽位址。127.0.0.1 = 只限本機；0.0.0.0 = 允許區網其他電腦用瀏覽器連線")
     ap.add_argument("--port", type=int, default=int(os.environ.get("CAN_LISTENER_PORT", 8765)),
                     help="HTTP 埠號 (預設 8765)")
-    ap.add_argument("--token", default=os.environ.get("CAN_LISTENER_TOKEN", ""),
-                    help="存取權杖；設定後前端必須輸入相同權杖才能操作 (建議搭配 --host 0.0.0.0)")
     ap.add_argument("--cors", default=os.environ.get("CAN_LISTENER_CORS", "*"),
                     help="允許的前端來源 (逗號分隔)，預設 * 全部允許")
     ap.add_argument("--frontend-dir", default=str(DEFAULT_FRONTEND),
@@ -52,7 +50,7 @@ def main() -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     frontend = None if args.api_only else Path(args.frontend_dir)
-    app = App(log_dir=args.log_dir, frontend_dir=frontend, token=args.token, cors_origins=args.cors)
+    app = App(log_dir=args.log_dir, frontend_dir=frontend, cors_origins=args.cors)
 
     local = f"http://127.0.0.1:{args.port}/"
     print("CAN Listener 後端已啟動 (Ctrl+C 結束)")
@@ -60,8 +58,7 @@ def main() -> None:
     if args.host in ("0.0.0.0", "::"):
         for a in _lan_addresses():
             print(f"  區網:   http://{a}:{args.port}/")
-        if not args.token:
-            print("  [注意] 已開放區網連線但未設定 --token，同網段任何人都能操作。")
+        print("  [注意] 已開放區網連線，同網段任何人都能操作擷取與下載紀錄。")
     elif args.host not in ("127.0.0.1", "localhost"):
         print(f"  位址:   http://{args.host}:{args.port}/")
     if frontend is None or not (frontend / "index.html").exists():

@@ -2,7 +2,7 @@
 
 The browser front end (``frontend/``) talks to this server only through:
 
-    GET  /api/info            server name / version / whether a token is needed
+    GET  /api/info            server name / version / host name
     GET  /api/interfaces      supported interface types
     GET  /api/devices         scan for attached CANable / PCAN devices
     GET  /api/status          capture state and per-port statistics
@@ -13,9 +13,8 @@ The browser front end (``frontend/``) talks to this server only through:
     WS   /ws                  pushes {"type": "frames"|"status"|"reset", ...}
 
 The front end may be served by this server (default) or from anywhere else;
-CORS is enabled so a page on another origin can use the API.  When a token is
-configured every /api and /ws request must carry it, either as the header
-``Authorization: Bearer <token>`` or as the query parameter ``?token=<token>``.
+CORS is enabled so a page on another origin can use the API.  There is no
+password protection: anyone who can reach the port can control the capture.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ import weakref
 from datetime import datetime
 from pathlib import Path
 
-import hmac
 import platform
 import socket
 
@@ -60,14 +58,13 @@ def rec_to_wire(rec) -> list:
 
 class App:
     def __init__(self, log_dir: str = "logs", frontend_dir: Path | None = DEFAULT_FRONTEND,
-                 token: str = "", cors_origins: str = "*") -> None:
+                 cors_origins: str = "*") -> None:
         self.session = CaptureSession()
         self.log_dir = log_dir
-        self.token = token
         self.cors_origins = {o.strip() for o in cors_origins.split(",") if o.strip()}
         self.frontend_dir = Path(frontend_dir) if frontend_dir else None
         self.sockets: weakref.WeakSet[web.WebSocketResponse] = weakref.WeakSet()
-        self.app = web.Application(middlewares=[self._cors_mw, self._auth_mw])
+        self.app = web.Application(middlewares=[self._cors_mw])
         r = self.app.router
         r.add_get("/api/info", self.info)
         r.add_get("/api/interfaces", self.interfaces)
@@ -101,23 +98,10 @@ class App:
         if origin and ("*" in self.cors_origins or origin in self.cors_origins):
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Vary"] = "Origin"
-            resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+            resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
             resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             resp.headers["Access-Control-Expose-Headers"] = "Content-Disposition"
         return resp
-
-    @web.middleware
-    async def _auth_mw(self, request: web.Request, handler):
-        path = request.path
-        protected = path.startswith("/api/") or path == "/ws"
-        if self.token and protected and path != "/api/info" and request.method != "OPTIONS":
-            given = request.query.get("token", "")
-            auth = request.headers.get("Authorization", "")
-            if auth.startswith("Bearer "):
-                given = auth[7:]
-            if not hmac.compare_digest(given.encode(), self.token.encode()):
-                return web.json_response({"ok": False, "error": "需要正確的存取權杖 (token)"}, status=401)
-        return await handler(request)
 
     async def preflight(self, request: web.Request) -> web.Response:
         return web.Response(status=204)
@@ -173,7 +157,6 @@ class App:
             "version": __version__,
             "hostname": socket.gethostname(),
             "platform": platform.platform(),
-            "auth_required": bool(self.token),
         })
 
     async def interfaces(self, request: web.Request) -> web.Response:

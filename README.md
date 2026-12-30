@@ -51,26 +51,24 @@ CAN_Listener/
 **讓區網其他電腦用瀏覽器存取**（PCAN 接在這台電腦上）：
 
 ```bat
-run.bat --host 0.0.0.0 --token 自訂密碼
+run.bat --host 0.0.0.0
 ```
 
-啟動畫面會列出區網網址，例如 `http://192.168.1.20:8765/`，其他電腦用瀏覽器開啟即可，
-第一次連線時在「後端」視窗輸入權杖。也可以直接把權杖放在網址上：
-`http://192.168.1.20:8765/?token=自訂密碼`。Windows 防火牆若跳出提示，請允許 Python 存取私人網路。
+啟動畫面會列出區網網址，例如 `http://192.168.1.20:8765/`，其他電腦用瀏覽器開啟即可。
+Windows 防火牆若跳出提示，請允許 Python 存取私人網路。
 
-> 開放區網時請務必設定 `--token`，否則同網段任何人都能開始 / 停止擷取與下載紀錄。
+> 後端沒有密碼保護。開放區網時，同網段的人都能開始 / 停止擷取與下載紀錄，請只在可信任的網路使用。
 
 **前端與後端分開部署**：把 `frontend/` 放到任何靜態網頁伺服器（或直接開啟 `index.html`），
-用 `?server=http://後端IP:8765&token=...` 或畫面上方的「後端：…」按鈕指定後端；後端已啟用 CORS，
+用 `?server=http://後端IP:8765` 或畫面上方的「後端：…」按鈕指定後端；後端已啟用 CORS，
 可用 `--cors http://前端網址` 限制允許的來源。只要 API 的話加 `--api-only`。
 
-後端參數（也可用環境變數 `CAN_LISTENER_HOST`、`CAN_LISTENER_PORT`、`CAN_LISTENER_TOKEN`、`CAN_LISTENER_CORS`）：
+後端參數（也可用環境變數 `CAN_LISTENER_HOST`、`CAN_LISTENER_PORT`、`CAN_LISTENER_CORS`）：
 
 | 參數 | 預設 | 說明 |
 |---|---|---|
 | `--host` | `127.0.0.1` | `0.0.0.0` 允許區網連線 |
 | `--port` | `8765` | HTTP 埠號 |
-| `--token` | 無 | 存取權杖 |
 | `--cors` | `*` | 允許的前端來源，逗號分隔 |
 | `--frontend-dir` | `frontend/` | 前端網頁目錄 |
 | `--api-only` | | 不提供前端網頁 |
@@ -79,11 +77,9 @@ run.bat --host 0.0.0.0 --token 自訂密碼
 
 ## 後端 API
 
-需要權杖時，請帶 `Authorization: Bearer <token>` 標頭，或 `?token=<token>` 參數（WebSocket 與 CSV 下載用參數）。
-
 | 方法 | 路徑 | 說明 |
 |---|---|---|
-| GET | `/api/info` | 後端名稱、版本、主機名稱、是否需要權杖（不需權杖） |
+| GET | `/api/info` | 後端名稱、版本、主機名稱 |
 | GET | `/api/interfaces` | 支援的介面類型 |
 | GET | `/api/devices` | 掃描已連接的 CANable / PCAN |
 | GET | `/api/status` | 擷取狀態與各 Port 統計 |
@@ -153,4 +149,3 @@ No,DateTime,Port,Name,ID,IDE,Type,DLC,Len,Data,HW_Timestamp
   若是用 ZIP 下載，請解壓縮整個資料夾，不要只複製 `run.bat`。新版 `run.bat` 找不到時會直接顯示提示。
 - 套件安裝中斷：刪除 `.venv` 資料夾後重新執行 `run.bat`。
 - 其他電腦連不上：確認後端用 `--host 0.0.0.0` 啟動，並檢查 Windows 防火牆是否允許 8765 埠。
-- 網頁顯示「需要正確的存取權杖」：按畫面上方「後端：…」輸入與 `--token` 相同的權杖。

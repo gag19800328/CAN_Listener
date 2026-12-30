@@ -3,7 +3,7 @@ setlocal
 REM CAN Listener backend launcher for Windows.
 REM First run creates .venv and installs requirements.
 REM   run.bat                                  local only (http://127.0.0.1:8765)
-REM   run.bat --host 0.0.0.0 --token SECRET    allow other PCs on the LAN
+REM   run.bat --host 0.0.0.0                   allow other PCs on the LAN
 
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
